@@ -1,1 +1,55 @@
-manter-acordado.yml
+name: Manter o Painel PLD-FTP acordado
+
+on:
+  schedule:
+    # A cada 3 horas, no minuto 17 (horários em UTC; fora da virada da hora, quando o GitHub fica sobrecarregado)
+    - cron: "17 */3 * * *"
+  workflow_dispatch: {}   # permite rodar manualmente pelo botão "Run workflow"
+
+permissions:
+  contents: write   # necessário só para o registro mensal que mantém o agendamento ativo
+
+jobs:
+  visitar-painel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Baixar os arquivos deste repositório
+        uses: actions/checkout@v4
+
+      - name: Preparar o Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar o navegador automático (Playwright + Chromium)
+        run: |
+          pip install playwright==1.49.1
+          python -m playwright install --with-deps chromium
+
+      - name: Visitar o painel (e acordar, se estiver dormindo)
+        env:
+          APP_URL: https://bks-pldftp.streamlit.app/
+        run: python scripts/manter_acordado.py
+
+      - name: Guardar o print em caso de falha
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: print-da-falha
+          path: falha_manter_acordado.png
+          if-no-files-found: ignore
+
+      # O GitHub desliga agendamentos de repositórios públicos sem atividade por 60 dias.
+      # Uma vez por mês (dia 1, primeira execução), registra a data num arquivo para manter o repositório ativo.
+      - name: Registro mensal para o agendamento não ser desligado
+        if: github.event_name == 'schedule'
+        run: |
+          if [ "$(date -u +%d)" = "01" ] && [ "$(date -u +%H)" -lt "03" ]; then
+            date -u +"%Y-%m-%d %H:%M UTC" > ultima_atividade.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add ultima_atividade.txt
+            git commit -m "Registro mensal de atividade" || echo "Nada a registrar"
+            git push || echo "Não foi possível registrar (sem problema para o painel)"
+          fi
